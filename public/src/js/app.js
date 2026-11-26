@@ -8,3 +8,8 @@ if ('serviceWorker' in navigator) {
         }
     )
 }
+
+window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    window.deferredPrompt = e;
+});

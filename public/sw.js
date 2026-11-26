@@ -6,14 +6,14 @@ importScripts('/src/js/utility.js');
 // static -> archivos del "app shell" (HTML, CSS, JS, imágenes base) que se guardan desde el inicio.
 // dynamic -> todo lo que se va descargando mientras el usuario navega.
 // IMPORTANTE: sube la versión cada vez que cambies feed.js, css, etc., porque el app shell es cache-first.
-var CACHE_STATIC_NAME = 'static-v10';
-var CACHE_DYNAMIC_NAME = 'dynamic-v10';
+var CACHE_STATIC_NAME = 'static-v12';
+var CACHE_DYNAMIC_NAME = 'dynamic-v12';
 
 var STATIC_FILES = [
     '/',
     '/index.html',
     '/offline.html',
-    //'/manifest.json',
+    '/manifest.json',
     '/src/js/app.js',
     '/src/js/feed.js',
     '/src/js/idb.js',
