@@ -59,3 +59,32 @@ function deleteItemFromData(st, id) {
         console.log('ARCHIVO ELIMINADO!!!!'); 
     }); 
 }
+
+// Envía a Firebase cada publicación en cola y la borra solo si el servidor la acepta.
+// Los envíos se encadenan: dos disparos simultáneos no mandan dos veces la misma publicación.
+var sendChain = Promise.resolve();
+function sendPendingPosts() {
+    var run = sendChain.then(sendQueueOnce);
+    sendChain = run.catch(function () {});
+    return run;
+}
+
+function sendQueueOnce() {
+    return readAllData('sync-posts').then(function (posts) {
+        return Promise.all(posts.map(function (post) {
+            return fetch(APP_CONFIG.postsUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({
+                    id: post.id,
+                    title: post.title,
+                    location: post.location,
+                    image: post.image || APP_CONFIG.defaultImage
+                })
+            }).then(function (res) {
+                if (!res.ok) throw new Error('Firebase respondió ' + res.status);
+                return deleteItemFromData('sync-posts', post.id);
+            });
+        }));
+    });
+}

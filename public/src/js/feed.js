@@ -8,8 +8,8 @@ var titleInput = document.querySelector("#title");
 var locationInput = document.querySelector("#location");
 var sharedMomentsArea = document.querySelector("#shared-moments");
 
-var DEFAULT_IMAGE = "https://media.tenor.com/2nCqe89AsMsAAAAe/peso-pluma-gato.png";;
-var url = "https://uteq-gram-758a9-default-rtdb.firebaseio.com/post.json";
+var DEFAULT_IMAGE = APP_CONFIG.defaultImage;
+var url = APP_CONFIG.postsUrl;
 var networkDataReceived = false;
 
 function openCreatePostModal() {
@@ -38,6 +38,7 @@ function openCreatePostModal() {
 }
 
 function closeCreatePostModal() {
+  window.camera.stop();
   if (createPostArea) {
     createPostArea.style.transform = "translateY(100vh)";
   }
@@ -103,6 +104,8 @@ function updateUI(dataArray) {
   for (var i = 0; i < dataArray.length; i++) {
     createCard(dataArray[i]);
   }
+  document.querySelector("#count-posts").textContent = dataArray.length;
+  document.querySelector("#feed-empty").hidden = dataArray.length > 0;
 }
 
 // solo se convierten a post los valores que sean objetos
@@ -118,6 +121,15 @@ function objectToArray(data) {
   return dataArray;
 }
 
+function showLastSync() {
+  var value = null;
+  try { value = localStorage.getItem("lastSync"); } catch (e) {}
+  document.querySelector("#last-sync").textContent = value
+    ? "Última actualización: " + new Date(value).toLocaleString("es-MX")
+    : "";
+}
+
+// 1) Red
 function loadFromNetwork() {
   return fetch(url)
     .then(function (res) {
@@ -128,28 +140,86 @@ function loadFromNetwork() {
     })
     .then(function (data) {
       networkDataReceived = true;
-      console.log("From web", data);
       updateUI(objectToArray(data));
+      try { localStorage.setItem("lastSync", new Date().toISOString()); } catch (e) {}
+      showLastSync();
     });
 }
 
-// 1) Red
-loadFromNetwork().catch(function (err) {
-  console.log("Network fetch failed, using cache if available", err);
-});
+function refreshFeed() {
+  return loadFromNetwork().catch(function (err) {
+    console.log("Sin red o error de Firebase, se usan datos locales", err);
+  });
+}
+
+// Cola local de publicaciones sin enviar.
+function renderPending() {
+  return readAllData("sync-posts").then(function (posts) {
+    var list = document.querySelector("#pending-list");
+    list.textContent = "";
+    posts.forEach(function (post) {
+      var item = document.createElement("li");
+      item.className = "mdl-list__item";
+      item.textContent = post.title + " · " + post.location;
+      list.appendChild(item);
+    });
+    document.querySelector("#pending-empty").hidden = posts.length > 0;
+    document.querySelector("#count-pending").textContent = posts.length;
+  });
+}
+
+// Envía la cola desde la página; evita dos envíos simultáneos.
+var flushing = false;
+function flushPending() {
+  if (flushing || !navigator.onLine) return Promise.resolve();
+  flushing = true;
+  return sendPendingPosts()
+    .catch(function (err) {
+      console.log("Quedan publicaciones pendientes", err);
+    })
+    .then(function () {
+      flushing = false;
+      return renderPending();
+    })
+    .then(refreshFeed);
+}
+
+var hasSync = "serviceWorker" in navigator && "SyncManager" in window;
+
+function showToast(message) {
+  var toast = document.querySelector("#confirmation-toast");
+  if (toast.MaterialSnackbar) {
+    toast.MaterialSnackbar.showSnackbar({ message: message });
+  }
+}
 
 // 2) Caché (IndexedDB)
-if ("indexedDB" in window) {
-  readAllData("posts").then(function (data) {
-    if (!networkDataReceived) {
-      console.log("From cache", data);
-      updateUI(data);
+readAllData("posts").then(function (data) {
+  if (!networkDataReceived) {
+    updateUI(data);
+  }
+});
+showLastSync();
+renderPending();
+refreshFeed();
+
+if (hasSync) {
+  // El service worker avisa cuando terminó de enviar la cola.
+  navigator.serviceWorker.addEventListener("message", function (event) {
+    if (event.data && event.data.type === "posts-synced") {
+      renderPending().then(refreshFeed);
     }
   });
+  window.addEventListener("online", refreshFeed);
+} else {
+  // Navegadores sin Background Sync: la página envía la cola al volver la red.
+  window.addEventListener("online", flushPending);
+  flushPending();
 }
 
 function resetForm() {
   form.reset();
+  window.camera.reset();
   // MDL deja la clase is-dirty en los campos; hay que limpiarla
   var fields = form.querySelectorAll(".mdl-textfield");
   for (var i = 0; i < fields.length; i++) {
@@ -157,63 +227,42 @@ function resetForm() {
   }
 }
 
-function sendData() {
-  fetch("https://uteq-gram-758a9-default-rtdb.firebaseio.com/post.json", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify({
-      title: titleInput.value,
-      location: locationInput.value,
-      image:
-        "https://media.tenor.com/2nCqe89AsMsAAAAe/peso-pluma-gato.png",
-    }),
-  }).then(function (res) {
-    console.log("Sent data", res);
-    updateUI();
-  });
-}
 if (form) {
   form.addEventListener("submit", function (event) {
     event.preventDefault();
 
     if (titleInput.value.trim() === "" || locationInput.value.trim() === "") {
-      alert("Please enter valid data!");
+      alert("Escribe un título y una ubicación.");
       return;
     }
 
     // copiamos los valores ANTES de limpiar el formulario
     var post = {
       id: new Date().toISOString(),
-      title: titleInput.value,
-      location: locationInput.value,
+      title: titleInput.value.trim(),
+      location: locationInput.value.trim(),
+      image: window.camera.photo || DEFAULT_IMAGE,
     };
 
     closeCreatePostModal();
 
-    if ("serviceWorker" in navigator && "SyncManager" in window) {
-      navigator.serviceWorker.ready
-        .then(function (sw) {
-          return writeData("sync-posts", post).then(function () {
+    // Siempre se guarda primero en local: así no se pierde si falla la red.
+    writeData("sync-posts", post)
+      .then(function () {
+        resetForm();
+        showToast("Publicación guardada, se enviará en cuanto haya red.");
+        return renderPending();
+      })
+      .then(function () {
+        if (hasSync) {
+          return navigator.serviceWorker.ready.then(function (sw) {
             return sw.sync.register("sync-new-posts");
           });
-        })
-        .then(function () {
-          var snackbarContainer = document.querySelector("#confirmation-toast");
-          var data = { message: "Your Post was saved for syncing!" };
-          snackbarContainer.MaterialSnackbar.showSnackbar(data);
-
-          // mostramos el post de inmediato (el sync lo subirá a Firebase)
-          createCard(post);
-          resetForm();
-        })
-        .catch(function (err) {
-          console.log(err);
-        });
-    } else {
-      sendData().then(resetForm);
-    }
+        }
+        return flushPending();
+      })
+      .catch(function (err) {
+        console.log(err);
+      });
   });
 }

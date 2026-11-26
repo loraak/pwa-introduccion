@@ -1,20 +1,23 @@
 // service worker que complementa el feed.js. Intercepta las peticiones y decide de dónde salen las respuestas: caché o red.
 
+importScripts('/src/js/config.js');
 importScripts('/src/js/idb.js');
 importScripts('/src/js/utility.js');
 
 // static -> archivos del "app shell" (HTML, CSS, JS, imágenes base) que se guardan desde el inicio.
 // dynamic -> todo lo que se va descargando mientras el usuario navega.
 // IMPORTANTE: sube la versión cada vez que cambies feed.js, css, etc., porque el app shell es cache-first.
-var CACHE_STATIC_NAME = 'static-v12';
-var CACHE_DYNAMIC_NAME = 'dynamic-v12';
+var CACHE_STATIC_NAME = 'static-v14';
+var CACHE_DYNAMIC_NAME = 'dynamic-v14';
 
 var STATIC_FILES = [
     '/',
     '/index.html',
     '/offline.html',
     '/manifest.json',
+    '/src/js/config.js',
     '/src/js/app.js',
+    '/src/js/camera.js',
     '/src/js/feed.js',
     '/src/js/idb.js',
     '/src/js/utility.js',
@@ -23,14 +26,15 @@ var STATIC_FILES = [
     '/src/css/feed.css',
     '/src/images/main-image.jpg',
     '/src/images/icons/icon-192.png',
-    '/src/images/icons/apple-touch-icon-180.png',
-    '/src/images/icons/favicon-32.png',
+    '/src/images/main-image-sm.jpg',
+    '/src/images/main-image-lg.jpg',
+    '/src/images/icons/icon-512.png',
     'https://fonts.googleapis.com/css?family=Roboto:400,700',
     'https://fonts.googleapis.com/icon?family=Material+Icons',
     'https://cdnjs.cloudflare.com/ajax/libs/material-design-lite/1.3.0/material.indigo-pink.min.css'
 ];
 
-var FIREBASE_URL = 'https://uteq-gram-758a9-default-rtdb.firebaseio.com/post.json';
+var FIREBASE_URL = APP_CONFIG.postsUrl;
 
 // install: precaching del app shell.
 // Se agrega archivo por archivo: si uno falla (404, sin red), solo se avisa en consola
@@ -185,38 +189,17 @@ self.addEventListener('fetch', function (event) {
     );
 });
 
-// Background Sync: envía a Firebase los posts guardados offline.
-// Se devuelve Promise.all para que waitUntil espere todos los fetch,
-// y se lanza error si Firebase rechaza, para que el navegador reintente el sync.
+// Background Sync: envía a Firebase los posts guardados en la cola.
+// Si Firebase rechaza, la promesa falla y el navegador reintenta el sync.
 self.addEventListener('sync', function (event) {
-    console.log('[Service Worker] Background syncing', event);
     if (event.tag === 'sync-new-posts') {
-        console.log('[Service Worker] Syncing new Posts');
         event.waitUntil(
-            readAllData('sync-posts')
-            .then(function (data) {
-                return Promise.all(data.map(function (dt) {
-                    return fetch(FIREBASE_URL, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            Accept: 'application/json'
-                        },
-                        body: JSON.stringify({
-                            id: dt.id,
-                            title: dt.title,
-                            location: dt.location
-                            //image: '...'
-                        })
-                    })
-                    .then(function (res) {
-                        console.log('Sent data', res);
-                        if (!res.ok) {
-                            throw new Error('Firebase respondió ' + res.status);
-                        }
-                        return deleteItemFromData('sync-posts', dt.id);
+            sendPendingPosts().then(function () {
+                return self.clients.matchAll().then(function (clients) {
+                    clients.forEach(function (client) {
+                        client.postMessage({ type: 'posts-synced' });
                     });
-                }));
+                });
             })
         );
     }

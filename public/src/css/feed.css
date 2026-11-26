@@ -68,3 +68,6 @@
         height: 200px; 
     }
 }
+
+.camera video, .camera img { display: block; max-width: 90%; max-height: 240px; margin: 8px auto; }
+.camera label { display: block; margin: 8px 0 4px; }

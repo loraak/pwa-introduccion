@@ -5,3 +5,10 @@
 .drawer-option { 
     padding: 16px; 
 }
+[hidden] { display: none !important; }
+
+.connection-banner { background: #ffb300; color: #000; padding: 8px 16px; text-align: center; }
+
+.help { max-width: 600px; margin: 0 auto; padding: 0 16px; }
+
+#pending-list { max-width: 600px; margin: 0 auto; }
